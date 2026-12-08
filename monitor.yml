@@ -1,0 +1,65 @@
+name: Monitor SICAU
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # cada 5 minutos (GitHub puede retrasarlo unos minutos)
+  workflow_dispatch:         # permite ejecutarlo a mano desde la pestaña Actions
+    inputs:
+      test_email:
+        description: "Enviar un correo de prueba"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write            # solo para guardar status.json en el repositorio
+
+concurrency:
+  group: monitor-sicau
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Correo de prueba
+        if: ${{ inputs.test_email }}
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
+        run: |
+          python -c "import monitor; monitor.send_email('✅ Prueba: monitor de SICAU configurado', 'Este es un correo de prueba. Las alertas de caída llegarán a esta dirección.')"
+
+      - name: Revisar el sitio
+        env:
+          MONITOR_URL: https://sicau.pascualbravo.edu.co/SICAU/Account/Login
+          EXPECTED_TEXT: SICAU
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
+        run: python monitor.py
+
+      - name: Guardar estado (solo si cambió) y mantener activo el workflow
+        run: |
+          git config user.name "monitor-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- status.json || [ -n "$(git status --porcelain status.json)" ]; then
+            git add status.json
+            git commit -m "Estado SICAU: $(python -c 'import json;print(json.load(open("status.json"))["status"])')"
+            git push
+          elif [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt 4320000 ]; then
+            # GitHub desactiva los workflows programados tras 60 días sin actividad.
+            git commit --allow-empty -m "Heartbeat del monitor"
+            git push
+          fi
