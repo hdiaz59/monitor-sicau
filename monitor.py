@@ -33,9 +33,11 @@ DRY_RUN = (os.environ.get("DRY_RUN") or "") == "1"
 
 SMTP_HOST = (os.environ.get("SMTP_HOST") or "smtp.gmail.com")
 SMTP_PORT = int((os.environ.get("SMTP_PORT") or "465"))
-SMTP_USER = (os.environ.get("SMTP_USER") or "")
-SMTP_PASSWORD = (os.environ.get("SMTP_PASSWORD") or "")
-ALERT_TO = (os.environ.get("ALERT_TO") or "hector.diaz@pascualbravo.edu.co")
+SMTP_USER = (os.environ.get("SMTP_USER") or "").strip()
+SMTP_PASSWORD = (os.environ.get("SMTP_PASSWORD") or "").strip()
+if "gmail" in SMTP_HOST:
+    SMTP_PASSWORD = SMTP_PASSWORD.replace(" ", "")  # claves de aplicación de Gmail
+ALERT_TO = (os.environ.get("ALERT_TO") or "hector.diaz@pascualbravo.edu.co").strip()
 ALERT_FROM = (os.environ.get("ALERT_FROM") or SMTP_USER)
 
 COL = timezone(timedelta(hours=-5))  # Hora de Colombia
@@ -98,6 +100,38 @@ def save_state(state):
         f.write("\n")
 
 
+def _smtp_send(msg, port):
+    ctx = ssl.create_default_context()
+    if port == 465:
+        with smtplib.SMTP_SSL(SMTP_HOST, port, context=ctx, timeout=30) as s:
+            s.login(SMTP_USER, SMTP_PASSWORD)
+            s.send_message(msg)
+    else:
+        with smtplib.SMTP(SMTP_HOST, port, timeout=30) as s:
+            s.starttls(context=ctx)
+            s.login(SMTP_USER, SMTP_PASSWORD)
+            s.send_message(msg)
+
+
+def diagnose():
+    """Pistas para corregir las credenciales SIN revelar sus valores."""
+    domain = SMTP_USER.rsplit("@", 1)[-1] if "@" in SMTP_USER else "(sin @: no es un correo completo)"
+    pw = SMTP_PASSWORD
+    app_pw = len(pw) == 16 and pw.isalpha() and pw.islower()
+    print("---- Diagnóstico (valores ocultos) ----", file=sys.stderr)
+    print(f"Servidor: {SMTP_HOST} | Dominio de SMTP_USER: {domain}", file=sys.stderr)
+    print(f"Longitud de SMTP_PASSWORD: {len(pw)} | ¿formato de clave de aplicación Gmail?: {app_pw}", file=sys.stderr)
+    if "gmail" in SMTP_HOST:
+        if domain not in ("gmail.com", "googlemail.com"):
+            print("PISTA: smtp.gmail.com solo acepta cuentas @gmail.com (o Google Workspace con SMTP habilitado).", file=sys.stderr)
+        if not app_pw:
+            print("PISTA: la clave de aplicación de Gmail son 16 letras minúsculas; esta no lo es "
+                  "(probablemente es la contraseña normal).", file=sys.stderr)
+        else:
+            print("PISTA: el formato es correcto; revise que la clave pertenezca a la misma cuenta de SMTP_USER "
+                  "o genere una nueva.", file=sys.stderr)
+
+
 def send_email(subject, body):
     if DRY_RUN:
         print(f"--- DRY_RUN: correo NO enviado ---\nPara: {ALERT_TO}\nAsunto: {subject}\n{body}")
@@ -110,16 +144,16 @@ def send_email(subject, body):
     msg["From"] = ALERT_FROM
     msg["To"] = ALERT_TO
     msg.set_content(body)
-    ctx = ssl.create_default_context()
-    if SMTP_PORT == 465:
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=30) as s:
-            s.login(SMTP_USER, SMTP_PASSWORD)
-            s.send_message(msg)
-    else:
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as s:
-            s.starttls(context=ctx)
-            s.login(SMTP_USER, SMTP_PASSWORD)
-            s.send_message(msg)
+    ports = [SMTP_PORT] + ([587] if SMTP_PORT == 465 else [])
+    for i, port in enumerate(ports):
+        try:
+            _smtp_send(msg, port)
+            break
+        except (smtplib.SMTPException, OSError) as e:
+            print(f"Fallo SMTP con {SMTP_HOST}:{port}: {type(e).__name__}: {e}", file=sys.stderr)
+            if i == len(ports) - 1:
+                diagnose()
+                raise
     print(f"Correo enviado a {ALERT_TO}: {subject}")
 
 
