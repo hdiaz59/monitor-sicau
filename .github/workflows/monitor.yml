@@ -30,6 +30,7 @@ jobs:
 
       - name: Correo de prueba
         if: ${{ inputs.test_email }}
+        continue-on-error: true   # aunque falle el correo de prueba, se revisa el sitio
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
