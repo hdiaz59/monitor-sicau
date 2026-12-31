@@ -1,6 +1,4 @@
 {
-  "status": "down",
-  "since": "2026-12-30T16:31:29.658027-05:00",
-  "last_alert": "2026-12-30T16:31:29.658027-05:00",
-  "detail": "Error de conexión: timed out"
+  "status": "up",
+  "last_outage_minutes": 262
 }
